@@ -417,14 +417,27 @@ static struct bt_data name_ad[] = {
     BT_DATA(BT_DATA_NAME_COMPLETE, name_adv_buffer, 0), // Length set dynamically
 };
 
+// USE_IDENTITY on every non-connectable param set below is load-bearing on a
+// split central. Without it Zephyr gives a legacy non-connectable advertiser
+// an NRPA, i.e. it rewrites the controller's single shared random address.
+// When a split peripheral then drops (e.g. it deep-sleeps), ZMK's central
+// calls bt_le_scan_start() from its disconnected callback, which runs BEFORE
+// ours (registered earlier), so our adv is still enabled. With
+// BT_SCAN_WITH_IDENTITY the host must first restore the identity address,
+// the controller refuses (LE Set Random Address is disallowed while legacy
+// adv is on), the scan fails with -EACCES, and ZMK's is_scanning flag stays
+// stuck true: the peripheral can never reconnect until the central reboots.
+// Advertising with the identity keeps the random address unchanged, so that
+// restore is a no-op.
+//
 // Non-connectable ADV params (MODE 2: when active profile IS connected)
 // SCANNABLE + USE_NAME: scanner can get device name via SCAN_RSP
 // Without SCANNABLE, ADV_NONCONN_IND has no SCAN_RSP → name never reaches scanner
 static const struct bt_le_adv_param prospector_adv_params = {
 #if defined(BT_LE_ADV_OPT_SCANNABLE)
-    .options = BT_LE_ADV_OPT_SCANNABLE | BT_LE_ADV_OPT_USE_NAME,
+    .options = BT_LE_ADV_OPT_SCANNABLE | BT_LE_ADV_OPT_USE_NAME | BT_LE_ADV_OPT_USE_IDENTITY,
 #else
-    .options = 0,  // Fallback for older Zephyr without SCANNABLE
+    .options = BT_LE_ADV_OPT_USE_IDENTITY,  // Fallback for older Zephyr without SCANNABLE
 #endif
     .interval_min = BT_GAP_ADV_FAST_INT_MIN_2,  // 100ms
     .interval_max = BT_GAP_ADV_FAST_INT_MAX_2,  // 150ms
@@ -457,7 +470,8 @@ static const struct bt_le_adv_param proxy_connectable_params = {
 // SILENT we stop adv entirely so the central gets uncontested radio time
 // (deterministic connect window).
 static const struct bt_le_adv_param burst_adv_params = {
-    .options = 0, // ADV_NONCONN_IND: no connection requests, no scan response
+    // ADV_NONCONN_IND: no connection requests, no scan response
+    .options = BT_LE_ADV_OPT_USE_IDENTITY,
     .interval_min = BT_GAP_ADV_FAST_INT_MIN_2, // 100ms
     .interval_max = BT_GAP_ADV_FAST_INT_MAX_2, // 150ms
 };
